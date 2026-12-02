@@ -173,9 +173,10 @@ jobs:
         id: ver
         run: |
           APP=build-device/Build/Products/Release-iphoneos/MG4Mate.app
-          echo "v=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP")" >> "$GITHUB_OUTPUT"
-          echo "b=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP")" >> "$GITHUB_OUTPUT"
+          echo "v=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" >> "$GITHUB_OUTPUT"
+          echo "b=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")" >> "$GITHUB_OUTPUT"
           echo "min=$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$APP/Info.plist")" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
       - name: Publish IPA to Release
         # 每次构建一个 tag（build-<run_number>），IPA 永久可直接下载；
@@ -191,7 +192,7 @@ jobs:
             | 项 | 值 |
             |---|---|
             | 版本 | ${{ steps.ver.outputs.v }} (${{ steps.ver.outputs.b }}) |
-            | 变体 | ${{ env.ARTIFACT_VARIANT }}（`com.evstats.EVLogger${BUNDLE_ID_SUFFIX}`） |
+            | 变体 | ${{ env.ARTIFACT_VARIANT }}（`com.evstats.EVLogger${{ env.BUNDLE_ID_SUFFIX }}`） |
             | 最低系统 | iOS ${{ steps.ver.outputs.min }} |
             | 提交 | ${{ github.sha }} |
             | 构建 | [${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) |
