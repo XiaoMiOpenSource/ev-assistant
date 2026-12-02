@@ -190,6 +190,11 @@ enum Calculator {
     }
 
     // MARK: 口径 B（满充区间法）——上一笔充电后 ≥90% 且本笔记录了充电前电量
+    /// 单循环达成率上限：超过它等价于「等效续航 > 标称 × 1.3」，物理上做不到，
+    /// 只可能是手填 SOC 有误（上笔「充电后」填高了，或本笔「充电前」填低了）。
+    /// 这类循环保留在列表里供核对，但不计入平均，免得一个录错把整页数字拉高。
+    static let maxPlausibleCycleRate: Double = 130
+
     struct RangeBCycle {
         let dist: Double
         let dropPts: Double
@@ -197,10 +202,15 @@ enum Calculator {
         let rate: Double
         let from: Date
         let to: Date
+        var isImplausible: Bool = false
     }
     static func rangeBCycles(rows: [DerivedRow], vehicle: Vehicle) -> (cycles: [RangeBCycle], avgRate: Double?) {
         var cycles: [RangeBCycle] = []
-        guard vehicle.ratedRangeKm > 0 else { return ([], nil) }
+        // rows.count 必须 > 1：下面从 1 开始取 i-1，空数组/单行时 1..<count 会直接
+        // fatalError（Range requires lowerBound <= upperBound）。统计窗口内没有记录
+        // （例如口径切到「当月」而当月还没充过电、或记录页按月筛选后落在窗口外）
+        // 就是这个函数的入参为 []，会在渲染「记录」「统计」两页时闪退。
+        guard vehicle.ratedRangeKm > 0, rows.count > 1 else { return ([], nil) }
         for i in 1..<rows.count {
             let prev = rows[i - 1], cur = rows[i]
             guard cur.valid, !cur.isPending, !cur.isAggregated,
@@ -212,9 +222,13 @@ enum Calculator {
             let drop = after - before
             guard drop >= 5, drop <= 100 else { continue }
             let eq = dist / drop * 100
-            cycles.append(RangeBCycle(dist: dist, dropPts: drop, equivalentKm: eq, rate: eq / vehicle.ratedRangeKm * 100, from: prev.record.date, to: cur.record.date))
+            let rate = eq / vehicle.ratedRangeKm * 100
+            cycles.append(RangeBCycle(dist: dist, dropPts: drop, equivalentKm: eq, rate: rate,
+                                      from: prev.record.date, to: cur.record.date,
+                                      isImplausible: rate > Self.maxPlausibleCycleRate))
         }
-        let avg = cycles.isEmpty ? nil : cycles.reduce(0) { $0 + $1.rate } / Double(cycles.count)
+        let usable = cycles.filter { !$0.isImplausible }
+        let avg = usable.isEmpty ? nil : usable.reduce(0) { $0 + $1.rate } / Double(usable.count)
         return (cycles, avg)
     }
 
@@ -223,14 +237,29 @@ enum Calculator {
         case .all:
             return rows
         case .threeMonths:
-            let cal = Calendar(identifier: .gregorian)
-            let start = cal.date(from: DateComponents(year: cal.component(.year, from: now), month: cal.component(.month, from: now) - 2, day: 1)) ?? now
+            guard let start = startOfMonth(now, monthsBack: 2) else { return rows }
             return rows.filter { $0.record.date >= start }
         case .currentMonth:
-            let cal = Calendar(identifier: .gregorian)
-            let start = cal.date(from: DateComponents(year: cal.component(.year, from: now), month: cal.component(.month, from: now), day: 1)) ?? now
+            guard let start = startOfMonth(now, monthsBack: 0) else { return rows }
             return rows.filter { $0.record.date >= start }
         }
+    }
+
+    /// now 所在月往前 monthsBack 个月的 1 号零点。
+    /// 不用 DateComponents(month: 负数)：那依赖 Calendar 的溢出规范化，跨年时容易差一个月；
+    /// 也避免 date(from:) 返回 nil 时回落到 now、把窗口整体推到今天。
+    static func startOfMonth(_ now: Date, monthsBack: Int) -> Date? {
+        let cal = Calendar(identifier: .gregorian)
+        guard let interval = cal.dateInterval(of: .month, for: now) else { return nil }
+        return cal.date(byAdding: .month, value: -monthsBack, to: interval.start)
+    }
+
+    /// 窗口内一条记录都没有、但总记录不为空：返回一句提示，
+    /// 免得用户只看到"样本不足"却不知道是口径把数据挡在外面了。
+    static func emptyWindowHint(_ rows: [DerivedRow], window: StatsWindow, now: Date = Date()) -> String? {
+        guard !rows.isEmpty, window != .all,
+              windowRows(rows, window: window, now: now).isEmpty else { return nil }
+        return "当前窗口「\(window.name)」内没有记录 · 设置 → 达成率口径 可切换"
     }
 
     // 汇总
@@ -291,7 +320,10 @@ extension Calculator {
             else { continue }
             let drop = after - before
             guard drop >= 5 else { continue }
-            result[cur.record.id] = dist / drop * 100 / vehicle.ratedRangeKm * 100
+            let rate = dist / drop * 100 / vehicle.ratedRangeKm * 100
+            // 与 rangeBCycles 同一把尺子：超上限的循环是 SOC 录错，不给记录卡打标签
+            guard rate <= Self.maxPlausibleCycleRate else { continue }
+            result[cur.record.id] = rate
         }
         return result
     }
@@ -310,7 +342,7 @@ extension Calculator {
         let rate: Double
         let source: Source
         let estimatedRangeKm: Double
-        let cycles: Int              // B 的样本循环数
+        let cycles: Int              // B 参与平均的循环数（已剔除 SOC 异常）
         let a: RangeRateResult?      // A 的明细（对照组）
         let bAvgRate: Double?
     }
@@ -324,9 +356,11 @@ extension Calculator {
         let b = rangeBCycles(rows: windowed, vehicle: vehicle)
 
         if let bRate = b.avgRate, vehicle.ratedRangeKm > 0 {
+            // cycles 报的是「参与平均」的循环数，SOC 异常的已被剔除，别再算进去虚高样本量
+            let used = b.cycles.filter { !$0.isImplausible }.count
             return RateSummary(rate: bRate, source: .b,
                                estimatedRangeKm: bRate / 100 * vehicle.ratedRangeKm,
-                               cycles: b.cycles.count, a: a, bAvgRate: bRate)
+                               cycles: used, a: a, bAvgRate: bRate)
         }
         if let a {
             return RateSummary(rate: a.rate, source: .a, estimatedRangeKm: a.actualRangeKm,

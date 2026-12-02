@@ -37,6 +37,7 @@ struct RateDetailView: View {
                     .padding(.top, 8)
 
                     // B 优先，A 对照
+                    let bIgnored = b.cycles.filter { $0.isImplausible }.count
                     HStack(spacing: 12) {
                         compareCard(name: "口径 A · 能耗换算",
                                     value: a != nil ? "\(Int(a!.rate.rounded()))%" : "—",
@@ -48,7 +49,10 @@ struct RateDetailView: View {
                                     value: b.avgRate != nil ? "\(Int(b.avgRate!.rounded()))%" : "—",
                                     color: Color(red: 0.32, green: 0.25, blue: 0.85),
                                     formula: "里程 ÷ SOC 降幅 × 100",
-                                    sub: b.cycles.isEmpty ? "暂无满充循环" : "\(b.cycles.count) 个循环 · 实测",
+                                    sub: b.cycles.isEmpty
+                                        ? "暂无满充循环"
+                                        : "\(b.cycles.count - bIgnored) 个循环 · 实测"
+                                            + (bIgnored > 0 ? "（忽略 \(bIgnored) 个异常）" : ""),
                                     active: usingB)
                     }
                     .padding(.horizontal, 16)
@@ -67,6 +71,7 @@ struct RateDetailView: View {
                     }
                     infoCard("口径 B（满充区间法）· 主口径") {
                         Text("单循环等效续航 = 区间里程 ÷ (上笔充电后SOC − 本笔充电前SOC) × 100。\n要求：上一笔充电后 ≥90%（近似满充），且本笔记录充电前电量。它直接测电池百分比与里程的关系，不依赖手填的「可用电量」，所以作为默认展示口径。")
+                        Text("单循环达成率超过 \(Fmt.int(Calculator.maxPlausibleCycleRate))%（等效续航 > 标称 × \(Fmt.dec(Calculator.maxPlausibleCycleRate / 100, 1))）物理上做不到，按 SOC 录入异常处理：保留在循环总数里、不计入平均，避免一个录错的数把整页抬高。")
                     }
                     infoCard("数据清洗") {
                         Text("隐含电耗不在 5–40 kWh/100km 的区间会被排除（通常是漏记一次充电，导致区间里程虚增、平均电耗被低估、达成率虚高）。当前排除 \(Calculator.excludedCount(rows)) 条。")

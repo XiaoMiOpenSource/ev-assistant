@@ -263,6 +263,11 @@ struct RecordsView: View {
                             Text("至少需要两次完整充电记录")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                            if let hint = Calculator.emptyWindowHint(rows, window: store.window) {
+                                Text(hint)
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            }
                         }
                     }
                     Spacer(minLength: 0)
@@ -331,8 +336,10 @@ struct RecordsView: View {
                     || Fmt.dec(r.costCNY, 2).contains(q)
             }
         }
+        // 先建 Set 再过滤：原来是 rows.contains{...} 的二次扫描，记录上千条时是 O(n²)
+        let keep = Set(rows.map { $0.id })
         return Calculator.derivedRows(store.records, for: v.id)
-            .filter { row in rows.contains { $0.id == row.record.id } }
+            .filter { keep.contains($0.record.id) }
     }
 
     /// P2：异常电耗——高于该车其它近 3 月有效记录均值 1.5 倍视为异常

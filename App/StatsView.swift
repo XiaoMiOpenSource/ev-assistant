@@ -231,6 +231,7 @@ struct StatsView: View {
         let b = Calculator.rangeBCycles(
             rows: Calculator.windowRows(rows, window: store.window, now: Date()),
             vehicle: v)
+        DiagLog.once("stats.rateCard", "summary=\(summary.map { _ in "有" } ?? "nil") cycles=\(b.cycles.count)")
 
         return Button {
             showRateDetail = true
@@ -266,9 +267,17 @@ struct StatsView: View {
                               : "区间里程 ÷ SOC 降幅 × 100",
                           footnote: b.cycles.isEmpty
                               ? "暂无满充循环"
-                              : "\(b.cycles.count) 个循环 · 等效续航 \(summary.map { Fmt.int($0.estimatedRangeKm) } ?? "—") km")
+                              : bFooter(b, summary: summary))
 
                 divider
+
+                if let hint = Calculator.emptyWindowHint(rows, window: store.window) {
+                    Text(hint)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.35))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                }
 
                 Text(footLine(summary, b))
                     .font(.system(size: 10.5))
@@ -324,6 +333,16 @@ struct StatsView: View {
         let usingB = summary?.source == .b
         let mode = usingB ? "主显示口径 B" : "B 样本不足，按 A 显示"
         return "\(store.window.name) · \(mode)"
+    }
+
+    /// 口径 B 的结果行：参与平均的循环数 + 被忽略的 SOC 异常数 + 等效续航
+    private func bFooter(_ b: (cycles: [Calculator.RangeBCycle], avgRate: Double?),
+                         summary: Calculator.RateSummary?) -> String {
+        let ignored = b.cycles.filter { $0.isImplausible }.count
+        let used = b.cycles.count - ignored
+        let est = summary.map { Fmt.int($0.estimatedRangeKm) } ?? "—"
+        let clean = ignored > 0 ? "（忽略 \(ignored) 个 SOC 异常）" : ""
+        return "\(used) 个循环\(clean) · 等效续航 \(est) km"
     }
 
     @ViewBuilder

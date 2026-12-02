@@ -249,7 +249,8 @@ final class Store: ObservableObject {
     func currentMonthCostCNY() -> Double {
         let cal = Calendar(identifier: .gregorian)
         let now = Date()
-        let month = cal.dateInterval(of: .month, for: now)!
+        // 不再强解包：dateInterval 返回 nil 时按"本月 0 元"处理，不让预算检查把 app 带走
+        guard let month = cal.dateInterval(of: .month, for: now) else { return 0 }
         return records.filter { month.contains($0.date) }.reduce(0) { $0 + $1.costCNY }
     }
     func currentMonthKey() -> String { Date().monthKey }

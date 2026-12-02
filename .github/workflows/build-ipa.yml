@@ -16,7 +16,7 @@ on:
         default: test
 
 permissions:
-  contents: read
+  contents: write   # 需要建 tag / Release 才能把 IPA 挂到可直接下载的页面
 
 concurrency:
   group: build-ipa-${{ github.ref }}
@@ -168,6 +168,50 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+
+      - name: Read built version
+        id: ver
+        run: |
+          APP=build-device/Build/Products/Release-iphoneos/MG4Mate.app
+          echo "v=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP")" >> "$GITHUB_OUTPUT"
+          echo "b=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP")" >> "$GITHUB_OUTPUT"
+          echo "min=$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$APP/Info.plist")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish IPA to Release
+        # 每次构建一个 tag（build-<run_number>），IPA 永久可直接下载；
+        # artifact 只有 14 天、而且下载要登录 GitHub，手机上不方便。
+        id: release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 电车助手 v${{ steps.ver.outputs.v }} (${{ steps.ver.outputs.b }}) · iOS ${{ steps.ver.outputs.min }}+
+          body: |
+            GitHub Actions 自动构建，**未签名 / ad-hoc 签名**，不能直接双击安装：
+
+            | 项 | 值 |
+            |---|---|
+            | 版本 | ${{ steps.ver.outputs.v }} (${{ steps.ver.outputs.b }}) |
+            | 变体 | ${{ env.ARTIFACT_VARIANT }}（`com.evstats.EVLogger${BUNDLE_ID_SUFFIX}`） |
+            | 最低系统 | iOS ${{ steps.ver.outputs.min }} |
+            | 提交 | ${{ github.sha }} |
+            | 构建 | [${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) |
+
+            **安装方式**
+
+            - `.tipa`：TrollStore 直接打开安装（保留 App Group，小组件可用）
+            - `.ipa`：用 Sideloadly / AltStore / Xcode 用自己的证书重签后安装
+              （免费 Apple ID 签 7 天，付费开发者 1 年）
+
+            校验：`shasum -a 256 -c SHA256SUMS.txt`
+          files: |
+            dist/*.ipa
+            dist/*.tipa
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload build log on failure
         if: failure()
